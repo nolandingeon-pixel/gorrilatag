@@ -53,9 +53,11 @@ const START=2, END=-38;
 const boxes=[], balls=[];
 const n=(a,b)=>noise(a,b)-.5;
 // Les mêmes fonctions dessinent la roche ET gèrent les collisions
-const floorH=(x,z)=>n(x*1.7,z*1.7)*.16*THREE.MathUtils.smoothstep(Math.abs(x),.7,1.4);
-const ceilH=(x,z)=>6+n(x*1.3+9,z*1.3)*.4;
-const wallX=(s,y,z)=>s*(4+n(z*1.1+s*20,y*1.4)*.45+n(z*3,y*3+s*7)*.1);
+// ÉCHELLE : le gorille a la tête à ~0,55 m et des bras de ~0,6 m. Tunnel de 1,4 à 2,3 m de large, 1,2 à 1,9 m de haut.
+const tight=z=>.07*Math.sin(z*.31)+.04*Math.sin(z*.77+1);
+const floorH=(x,z)=>n(x*1.7,z*1.7)*.16*THREE.MathUtils.smoothstep(Math.abs(x),.35,.9);
+const ceilH=(x,z)=>1.55+n(x*1.3+9,z*1.3)*.5+tight(z+7)*1.2;
+const wallX=(s,y,z)=>s*(.95+tight(z)+n(z*1.1+s*20,y*1.4)*.4+n(z*3,y*3+s*7)*.1);
 function resolve(p,r){
  let hit=false; const set=(k,v)=>{p[k]=v;hit=true};
  const z=p.z; if(z>START-r)set('z',START-r); if(z<END+r)set('z',END+r);
@@ -74,50 +76,72 @@ function addItem(obj,r){const it={obj,r,v:new THREE.Vector3(),held:false,asleep:
 function stepItems(dt){for(const it of items){if(it.held||it.asleep)continue;
  it.v.y-=9.8*dt;
  for(let i=0;i<4;i++){const p=it.obj.position;p.addScaledVector(it.v,dt/4);const q=p.clone();
-  if(resolve(p,it.r)){const nrm=p.clone().sub(q).normalize(),vn=it.v.dot(nrm);if(vn<0)it.v.addScaledVector(nrm,-1.2*vn);it.v.multiplyScalar(.96)}}
+  if(resolve(p,it.r)){const nrm=p.clone().sub(q).normalize(),vn=it.v.dot(nrm);if(vn<0)it.v.addScaledVector(nrm,-1.2*vn);it.v.multiplyScalar(.992);
+   if(it.obj.userData.roll){const a=nrm.clone().cross(it.v),w=a.length();if(w>.01)it.obj.rotateOnWorldAxis(a.normalize(),w*dt/4/it.r)}}}
  if(it.v.length()<.12&&it.obj.position.y<floorH(it.obj.position.x,it.obj.position.z)+it.r+.03)it.asleep=true;}}
-function nearest(point,max){let best=null;for(const it of items){const d=it.obj.position.distanceTo(point);if(!it.held&&d<max){max=d;best=it}}return best}
+function nearest(point,max){let best=null;for(const it of items){const d=it.obj.position.clone().add(it.obj.userData.grip||new THREE.Vector3()).distanceTo(point);if(!it.held&&d<max){max=d;best=it}}return best}
 function release(it,v){it.held=false;it.asleep=false;it.v.copy(v).clampLength(0,9);resolve(it.obj.position,it.r)}
-const ores=[];let wait=0;
+const ores=[];let wait=0,got=0,onGot=()=>{};const GOAL=5;
 function mine(p,reach){const now=performance.now();if(now<wait)return;
  const i=ores.findIndex(e=>e.o.position.distanceTo(p)<e.b.r+reach);if(i<0)return;wait=now+350;
- const e=ores[i];e.o.scale.multiplyScalar(.8);e.b.r*=.8;if(++e.hits>=3){e.o.removeFromParent();balls.splice(balls.indexOf(e.b),1);ores.splice(i,1)}}
+ const e=ores[i];e.o.scale.multiplyScalar(.82);
+ if(++e.hits>=3){e.o.removeFromParent();balls.splice(balls.indexOf(e.b),1);ores.splice(i,1);got++;onGot()}}
+function sign(text,w,h){const c=document.createElement('canvas');c.width=512;c.height=Math.round(512*h/w);const g=c.getContext('2d'),t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;
+ const draw=s=>{g.fillStyle='#4a2f1b';g.fillRect(0,0,c.width,c.height);g.fillStyle='#2e1c0f';for(let y=0;y<c.height;y+=70)g.fillRect(0,y,c.width,4);
+  g.fillStyle='#ecd9b4';g.font='bold 34px Georgia,serif';g.textAlign='center';let line='',y=60;
+  for(const word of s.split(' ')){if(g.measureText(line+word).width>470){g.fillText(line,256,y);line='';y+=44}line+=word+' '}g.fillText(line,256,y);t.needsUpdate=true};
+ draw(text);const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:t,color:0xb0a090}));m.userData.draw=draw;return m}
 function buildScene(){
- const scene=new THREE.Scene();scene.background=new THREE.Color(0x07060a);scene.fog=new THREE.FogExp2(0x07060a,.06);
+ const scene=new THREE.Scene();scene.background=new THREE.Color(0x07060a);scene.fog=new THREE.FogExp2(0x07060a,.09);
  scene.add(new THREE.HemisphereLight(0x39435c,0x140d08,.7));
  const surface=(nu,nv,fn,uv)=>{const g=new THREE.PlaneGeometry(1,1,nu,nv),p=g.attributes.position,t=g.attributes.uv;
-  for(let i=0;i<p.count;i++){const u=t.getX(i),v=t.getY(i),q=fn(u,v);p.setXYZ(i,...q);t.setXY(i,...uv(q))}
+  for(let i=0;i<p.count;i++){const q=fn(t.getX(i),t.getY(i));p.setXYZ(i,...q);t.setXY(i,...uv(q))}
   g.computeVertexNormals();const m=new THREE.Mesh(g,mats.rock);m.receiveShadow=true;scene.add(m)};
- const Z=v=>START+(END-START)*v,X=u=>-4.6+9.2*u,Y=u=>-.2+6.6*u;
- for(const h of[floorH,ceilH])surface(32,180,(u,v)=>[X(u),h(X(u),Z(v)),Z(v)],q=>[q[0]/2,q[2]/2]);
- for(const s of[-1,1])surface(24,180,(u,v)=>[wallX(s,Y(u),Z(v)),Y(u),Z(v)],q=>[q[2]/2,q[1]/2]);
- for(const z of[START,END])surface(32,24,(u,v)=>[X(u),Y(v),z+(noise(u*9,v*7)-.5)*.2],q=>[q[0]/2,q[1]/2]);
+ const Z=v=>START+(END-START)*v,X=u=>-1.5+3*u,Y=u=>-.3+2.4*u;
+ const wallTop=(s,z)=>ceilH(wallX(s,1.2,z),z)+.12;
+ for(const h of[floorH,ceilH])surface(32,180,(u,v)=>[X(u),h(X(u),Z(v)),Z(v)],q=>[q[0]/1.5,q[2]/1.5]);
+ for(const s of[-1,1])surface(20,180,(u,v)=>{const z=Z(v),y=-.2+u*(wallTop(s,z)+.2);return[wallX(s,y,z),y,z]},q=>[q[2]/1.5,q[1]/1.5]);
+ for(const z of[START,END])surface(32,20,(u,v)=>[X(u),Y(v),z+(noise(u*9,v*7)-.5)*.2],q=>[q[0]/1.5,q[1]/1.5]);
  const block=(w,h,d,x,y,z,m,solid=true)=>{const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;scene.add(o);
-  if(solid)boxes.push(new THREE.Box3().setFromObject(o));return o};
- for(let z=-2;z>END;z-=4){for(const x of[-3.45,3.45])block(.3,5.5,.3,x,2.75,z,mats.wood);block(7.4,.3,.34,0,5.55,z,mats.wood)}
- for(let z=START-.3;z>END;z-=.6)block(1.5,.05,.18,0,.025,z,mats.wood,false);
- for(const x of[-.5,.5]){const l=START-END,c=(START+END)/2;block(.11,.02,l,x,.06,c,mats.rust,false);block(.03,.04,l,x,.08,c,mats.rust,false);block(.07,.03,l,x,.11,c,mats.rust,false);
-  boxes.push(new THREE.Box3(new THREE.Vector3(x-.05,0,END),new THREE.Vector3(x+.05,.11,START)))}
- for(let i=0;i<34;i++){const big=i<8,r=big?.3+Math.random()*.25:.05+Math.random()*.09,x=(i%2?1:-1)*(2+Math.random()*1.4),z=-3-Math.random()*33,o=boulder(r,i);
-  o.position.set(x,r*.5,z);scene.add(o);if(big)balls.push({c:o.position,r:r*.92})}
- const item=(o,r,x,z)=>{o.position.set(x,floorH(x,z)+r,z);scene.add(o);return addItem(o,r)};
- const lamp=lantern();item(lamp,.135,.8,-1);const pick=pickaxe();pick.userData.pick=true;item(pick,.06,-1,-1.8);
+  if(solid)o.userData.box=boxes[boxes.push(new THREE.Box3().setFromObject(o))-1];return o};
+ for(let z=-2;z>-34;z-=4){const wl=wallX(-1,.8,z),wr=wallX(1,.8,z),beam=Math.min(ceilH(wl,z),ceilH(0,z),ceilH(wr,z));
+  for(const x of[wl+.1,wr-.1]){const f=floorH(x,z),c=ceilH(x,z);block(.14,c-f+.1,.14,x,(c+f)/2,z,mats.wood)}
+  block(wr-wl+.3,.14,.2,(wl+wr)/2,beam-.05,z,mats.wood)}
+ for(let z=START-.3;z>END;z-=.6)block(1.1,.05,.16,0,.025,z,mats.wood,false);
+ for(const x of[-.45,.45]){block(.08,.08,START-END,x,.06,(START+END)/2,mats.rust,false);boxes.push(new THREE.Box3(new THREE.Vector3(x-.04,0,END),new THREE.Vector3(x+.04,.1,START)))}
  // Corniches à escalader
- for(const[x,y,z]of[[-3,1,-6],[3,2,-10],[-3,3,-14],[2.8,1.2,-18],[0,2.2,-22],[-3,1.5,-27],[3,3,-30]])block(1.8,.4,2,x,y,z,mats.rock);
- const gold=mats.rock.clone();gold.color.set(0xffc040);gold.emissive.set(0x3a2200);gold.metalness=.6;gold.roughness=.4;
- for(let i=0;i<8;i++){const o=boulder(.3,i+90);o.material=gold;o.position.set((i%2?1:-1)*3.6,.5+(i%3)*.5,-4-i*4);scene.add(o);const b={c:o.position,r:.28};balls.push(b);ores.push({o,b,hits:0})}
- for(let i=0;i<7;i++)item(boulder(.08,i+50),.08,(i%2?1:-1)*(.8+Math.random()*.4),-1.5-i*1.8);
- for(const z of[-16,-32]){const l=new THREE.PointLight(0x8a1c10,4,9);l.position.set(0,2.4,z);scene.add(l)}
- const eyes=new THREE.Group();for(const x of[-.09,.09]){const e=new THREE.Mesh(new THREE.SphereGeometry(.025,12,8),new THREE.MeshBasicMaterial({color:0xff2200,fog:false}));e.position.x=x;eyes.add(e)}
- eyes.position.set(.5,1.9,END+2);scene.add(eyes);
- const dust=new THREE.BufferGeometry().setFromPoints(Array.from({length:900},()=>new THREE.Vector3((Math.random()-.5)*4,Math.random()*2.8,START-Math.random()*40)));
- const motes=new THREE.Points(dust,new THREE.PointsMaterial({color:0x9a8a78,size:.012,transparent:true,opacity:.6}));scene.add(motes);
+ for(const[s,y,z]of[[-1,.55,-6],[1,.8,-11],[-1,.9,-17],[1,.65,-23],[-1,.75,-29]])block(.5,.22,1.1,wallX(s,y,z)-s*.2,y,z,mats.rock);
+ const item=(o,r,x,z)=>{o.position.set(x,floorH(x,z)+r,z);scene.add(o);return addItem(o,r)};
+ for(let i=0;i<40;i++){const big=i<6,r=big?.2+Math.random()*.15:.05+Math.random()*.05,x=(i%2?1:-1)*(big?.55:.25+Math.random()*.4),z=-2-Math.random()*31,o=boulder(r,i);
+  if(big){o.position.set(x,r*.5,z);scene.add(o);balls.push({c:o.position,r:r*.92})}else{o.userData.roll=true;item(o,r,x,z)}}
+ const lamp=lantern();lamp.userData.grip=new THREE.Vector3(0,.19,0);item(lamp,.135,.45,-.8);
+ // La pioche, cachée derrière la caisse dans le dos du joueur
+ block(.6,.45,.35,-.5,.22,1,mats.wood);const pick=pickaxe();pick.userData.pick=true;const pickItem=item(pick,.06,-.5,1.55);
+ const crystal=new THREE.MeshStandardMaterial({color:0x40e8ff,emissive:0x1090b0,emissiveIntensity:1.4,roughness:.15,flatShading:true});
+ [-8,-13,-19,-25,-31].forEach((z,i)=>{const o=new THREE.Group(),s=i%2?1:-1,y=.55,x=wallX(s,y,z)-s*.12;
+  for(let k=0;k<5;k++){const c=new THREE.Mesh(new THREE.OctahedronGeometry(.08),crystal);c.scale.y=2.6-k*.3;c.position.set(Math.cos(k*1.7)*.1,k?0:.08,Math.sin(k*1.7)*.1);c.rotation.set(Math.sin(k*2)*.6,k,Math.cos(k*3)*.6);o.add(c)}
+  const l=new THREE.PointLight(0x30d0ff,1.2,3.5);l.position.y=.3;o.add(l);o.position.set(x,y,z);scene.add(o);const b={c:o.position,r:.2};balls.push(b);ores.push({o,b,hits:0})});
+ const note=(t,s,z)=>{const m=sign(t,.8,.5);m.position.set(wallX(s,.75,z)-s*.08,.75,z);m.rotation.y=-s*(Math.PI/2-.5);scene.add(m)};
+ note('Éboulement ! L’entrée est bouchée. J’ai caché la pioche derrière la caisse, dans ton dos.',1,-1.3);
+ note('La porte de sortie est morte. Il lui faut 5 cristaux. Frappe chacun 3 fois.',-1,-4.5);
+ note('Jour 6. Les cristaux attirent quelque chose. Ne fais pas de bruit.',1,-16);
+ note('J’ai vu ses yeux au fond. Ne traîne surtout pas.',-1,-27);
+ const door=block(3.6,3,.2,0,1.5,-35,mats.iron),panel=sign(`Cristaux : 0 / ${GOAL}`,1,.4);panel.position.set(0,.9,-34.85);scene.add(panel);
+ const free=sign('La porte s’est ouverte. Tu es libre… pour cette fois.',1.4,.6);free.position.set(0,.9,-37.6);scene.add(free);
+ const state=new THREE.PointLight(0xff2010,3,5);state.position.set(0,1.2,-34.5);scene.add(state);
+ let open=false;onGot=()=>{panel.userData.draw(got<GOAL?`Cristaux : ${got} / ${GOAL}`:'Porte alimentée !');
+  if(got>=GOAL){open=true;state.color.set(0x20ff60);boxes.splice(boxes.indexOf(door.userData.box),1)}};
+ const eyes=new THREE.Group();for(const x of[-.06,.06]){const e=new THREE.Mesh(new THREE.SphereGeometry(.018,12,8),new THREE.MeshBasicMaterial({color:0xff2200,fog:false}));e.position.x=x;eyes.add(e)}
+ eyes.position.set(.3,.8,-34);scene.add(eyes);
+ const dust=new THREE.BufferGeometry().setFromPoints(Array.from({length:700},()=>new THREE.Vector3((Math.random()-.5)*2,Math.random()*1.6,START-Math.random()*40)));
+ const motes=new THREE.Points(dust,new THREE.PointsMaterial({color:0x9a8a78,size:.01,transparent:true,opacity:.6}));scene.add(motes);
  const tip=new THREE.Vector3(),prev=new THREE.Vector3();let prevT=0;
  return {scene,lamp,update(t,head){
   pick.updateMatrixWorld(true);pick.localToWorld(tip.set(.41,0,0));
-  if(tip.distanceTo(prev)/Math.max(t-prevT,.001)>1.5)mine(tip,.15);prev.copy(tip);prevT=t;motes.position.y=Math.sin(t*.2)*.12;
-  lamp.userData.light.intensity=16+(noise(t*9,0)-.5)*2.5;
-  if(head.z<END+12)eyes.visible=false;else if(head.z>-12)eyes.visible=true}};
+  if(pickItem.held&&tip.distanceTo(prev)/Math.max(t-prevT,.001)>1.5)mine(tip,.15);prev.copy(tip);prevT=t;
+  motes.position.y=Math.sin(t*.2)*.1;lamp.userData.light.intensity=9+(noise(t*9,0)-.5)*2;
+  if(open&&door.position.y<4.2)door.position.y+=.012;
+  if(head.z<-22)eyes.visible=false;else if(head.z>-10)eyes.visible=true}};
 }
 const P=o=>o.getWorldPosition(new THREE.Vector3());
 function turn(b,d){const w=d.clone().multiply(b.getWorldQuaternion(new THREE.Quaternion()));
@@ -160,11 +184,24 @@ function createAvatar(scene){
   }}};
 }
 const V=()=>new THREE.Vector3(),UP=new THREE.Vector3(0,1,0),HEAD=.55;
+// Réglages de locomotion « Gorilla Tag » (tout se règle ici)
+const LOCO={
+ gravity:8.5,    // m/s² : bonds de ~0,8 s, assez flottants pour enchaîner
+ maxSpeed:8,     // vitesse max du corps (m/s)
+ push:1.15,      // gain : vitesse des mains -> vitesse du corps (les deux mains s'additionnent)
+ lift:.6,        // réduit la poussée vers le haut (plafond bas) ; 1 = sans limite
+ pushMin:.8,     // sous cette vitesse (m/s) la main frôle la roche sans propulser
+ window:.09,     // fenêtre de moyenne de la vitesse des mains (s, ~8 images)
+ handR:.08,      // rayon de contact d'une main
+ groundDrag:1.9, // frottement au sol (1/s) : on glisse, on ne s'arrête pas net
+ airDrag:.08,    // traînée en l'air (1/s)
+ fall:14         // vitesse de chute max (m/s)
+};
 function createPlayer(renderer,scene,camera){
  const rig=new THREE.Group();rig.add(camera);scene.add(rig);camera.position.y=HEAD;
  camera.add(new THREE.PointLight(0x8090b0,1.2,7));
  const avatar=createAvatar(scene),vel=V(),keys={},last=V().set(0,HEAD,0);
- let grounded=false,held=null,yaw=0,pitch=0,snap=false,place=false,aBtn=false;
+ let grounded=false,held=null,yaw=0,pitch=0,snap=false,place=false,aBtn=false,clinging=false,T=0;const hist=[];
  const offset=()=>camera.position.clone().applyQuaternion(rig.quaternion);
  const headPos=()=>offset().add(rig.position);
  const setHead=p=>rig.position.copy(p).sub(offset());
@@ -173,32 +210,57 @@ function createPlayer(renderer,scene,camera){
    if(!resolve(p,r))continue;p.sub(q);rig.position.add(p);if(p.y>1e-4)grounded=true;
    const l=p.length();if(l>1e-5){p.divideScalar(l);const vn=vel.dot(p);if(vn<0)vel.addScaledVector(p,-(vn<-2?1.3:1)*vn)}}}
  const hands=[0,1].map(i=>{const c=renderer.xr.getControllerGrip(i);rig.add(c);
-  const h={c,src:null,anchor:null,item:null,grip:false,pos:V(),vel:V(),show:V()};
-  c.addEventListener('connected',e=>h.src=e.data);c.addEventListener('disconnected',()=>{h.src=h.anchor=null});return h});
- function vr(dt){
-  if(place){if(camera.position.lengthSq()<.01)return;setHead(last);place=false}
-  const move=V();let count=0;rig.updateMatrixWorld(true);
+  const h={c,src:null,anchor:null,item:null,grip:false,pos:V(),vel:V(),log:[],fresh:true,n:V().set(0,1,0),show:V()};
+  c.addEventListener('connected',e=>{h.src=e.data;h.fresh=true});c.addEventListener('disconnected',()=>{h.src=h.anchor=null});return h});
+ // Vitesse moyenne d'une main (par rapport au corps) sur les dernières images
+ function sample(h,local,dt){
+  if(h.fresh){h.fresh=false;h.log.length=0}else h.log.push({t:T,v:local.clone().sub(h.pos).divideScalar(dt)});
+  h.pos.copy(local);while(h.log.length&&T-h.log[0].t>LOCO.window)h.log.shift();
+  h.vel.set(0,0,0);for(const s of h.log)h.vel.add(s.v);if(h.log.length)h.vel.divideScalar(h.log.length)}
+ function vr(dt){T+=dt;
+  if(place){if(camera.position.lengthSq()<.01)return;setHead(last);place=false;hands.forEach(h=>h.fresh=true)}
+  const hold=V(),push=V();let holds=0,pushes=0;rig.updateMatrixWorld(true);
   for(const h of hands){if(!h.src?.gamepad)continue;const grip=h.src.gamepad.buttons[1]?.value>.5;
-   const want=h.c.getWorldPosition(V()),local=want.clone().sub(rig.position);
-   h.vel.lerp(local.clone().sub(h.pos).divideScalar(dt),.5);h.pos.copy(local);
+   const want=h.c.getWorldPosition(V());sample(h,want.clone().sub(rig.position),dt);
    if(grip&&!h.grip){const it=nearest(want,.35);if(it){h.item=it;it.held=true}}
-   if(!grip&&h.item){release(h.item,h.vel.clone().add(vel));h.item=null}
+   if(!grip&&h.item){release(h.item,h.vel.clone().multiplyScalar(1.25).add(vel));h.item=null}
    h.grip=grip;
-   const probe=want.clone(),touch=resolve(probe,.07);
-   const near=(h.anchor&&resolve(want.clone(),.1))||(grip&&!h.item&&(h.anchor||resolve(want.clone(),.15)));
-   if(touch||near){h.anchor??=probe.clone();
-    if(h.anchor.distanceTo(want)>1){h.anchor=null}else{move.add(h.anchor.clone().sub(want));count++}}
-   else h.anchor=null;
+   // Contact : la main touche-t-elle le sol ou une paroi ? (n = normale de la surface)
+   const probe=want.clone(),touch=resolve(probe,LOCO.handR);
+   if(touch){const d=probe.clone().sub(want),l=d.length();if(l>1e-5)h.n.copy(d.divideScalar(l))}
+   // Gâchette latérale serrée près de la roche : la main s'agrippe (escalade)
+   const cling=grip&&!h.item&&resolve(want.clone(),h.anchor?0.2:0.16);
+   if(cling){h.anchor??=probe.clone();
+    if(h.anchor.distanceTo(want)>1)h.anchor=null;else{hold.add(h.anchor.clone().sub(want));holds++}}
+   else{h.anchor=null;
+    // Main libre en contact : elle repousse le corps à l'opposé de son mouvement (sauf si elle s'écarte de la surface)
+    if(touch){const p=h.vel.clone().negate(),sp=p.length();if(sp>.05&&p.dot(h.n)>-.1*sp){push.add(p);pushes++}}}
    h.show.copy(h.anchor||probe);
    if(h.item){const q=h.c.getWorldQuaternion(new THREE.Quaternion()),o=h.item.obj;o.position.copy(want);
+    if(o.userData.grip){o.quaternion.identity();o.position.sub(o.userData.grip)}
     if(o.userData.pick){o.quaternion.copy(q).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI/2,Math.PI/2,0,'YXZ')));
      o.position.add(V().set(0,0,-.25).applyQuaternion(q))}}}
-  if(count){move.divideScalar(count).clampLength(0,.2);rig.position.add(move);
-   vel.lerp(move.divideScalar(dt).multiplyScalar(1.15),.4).clampLength(0,8)}
-  else{vel.y-=9.8*dt;rig.position.addScaledVector(vel,dt);if(grounded){const k=Math.exp(-4*dt);vel.x*=k;vel.z*=k}}
+  if(holds){
+   // Escalade : le corps suit la main collée à la paroi, sans gravité
+   const m=hold.divideScalar(holds).clampLength(0,.2);rig.position.add(m);
+   vel.copy(m).divideScalar(dt);hist.push({t:T,v:vel.clone()});clinging=true;
+   while(hist.length&&T-hist[0].t>LOCO.window*2)hist.shift();
+  }else{
+   // Lâcher prise : élan = vitesse moyenne des dernières images
+   if(clinging){const rec=hist.filter(s=>T-s.t<=LOCO.window),v=V();for(const s of rec)v.add(s.v);
+    if(rec.length)v.divideScalar(rec.length);
+    if(v.length()>.7)vel.copy(v).multiplyScalar(LOCO.push).clampLength(0,LOCO.maxSpeed);else vel.set(0,0,0);
+    clinging=false;hist.length=0}
+   // Poussée : le corps prend la vitesse des mains (somme des deux bras), sans jamais ralentir l'élan déjà acquis
+   if(pushes){push.multiplyScalar(LOCO.push);if(push.y>0)push.y*=LOCO.lift;const sp=push.length();
+    if(sp>LOCO.pushMin){const dir=push.divideScalar(sp),cur=vel.dot(dir);if(sp>cur)vel.addScaledVector(dir,sp-cur)}}
+   // Inertie : gravité, frottement doux au sol, quasi aucune traînée en l'air
+   vel.y=Math.max(vel.y-LOCO.gravity*dt,-LOCO.fall);
+   const k=Math.exp(-(grounded?LOCO.groundDrag:LOCO.airDrag)*dt);vel.x*=k;vel.z*=k;
+   vel.clampLength(0,LOCO.maxSpeed);rig.position.addScaledVector(vel,dt)}
   const right=hands.find(h=>h.src?.handedness==='right')?.src.gamepad;
   const x=right?.axes[2]||0;
-  if(Math.abs(x)>.7&&!snap){const p=headPos();rig.rotation.y-=Math.sign(x)*Math.PI/6;setHead(p);hands.forEach(h=>h.anchor=null)}
+  if(Math.abs(x)>.7&&!snap){const p=headPos();rig.rotation.y-=Math.sign(x)*Math.PI/6;setHead(p);hands.forEach(h=>{h.anchor=null;h.fresh=true})}
   snap=Math.abs(x)>.7;
   // Bouton A : remet la tête à hauteur de gorille
   const a=!!right?.buttons[4]?.pressed;if(a&&!aBtn){const p=headPos();p.y=floorH(p.x,p.z)+HEAD;setHead(p);vel.set(0,0,0)}aBtn=a;
@@ -213,9 +275,9 @@ function createPlayer(renderer,scene,camera){
  addEventListener('mousemove',e=>{if(document.pointerLockElement!==canvas)return;yaw-=e.movementX*.002;pitch=THREE.MathUtils.clamp(pitch-e.movementY*.002,-1.5,1.5)});
  function pc(dt){camera.rotation.set(pitch,yaw,0,'YXZ');
   const m=V().set(!!keys.KeyD-!!keys.KeyA,0,!!keys.KeyS-!!keys.KeyW).normalize().multiplyScalar(3).applyAxisAngle(UP,yaw);
-  vel.x=m.x;vel.z=m.z;if(keys.Space&&grounded)vel.y=5;vel.y-=9.8*dt;rig.position.addScaledVector(vel,dt);body();last.copy(headPos());
-  if(held){const p=headPos().addScaledVector(dir(),.6);p.y-=.15;resolve(p,held.r);held.obj.position.copy(p)}}
- renderer.xr.addEventListener('sessionstart',()=>{if(held){release(held,V());held=null}place=true;vel.set(0,0,0)});
+  vel.x=m.x;vel.z=m.z;if(keys.Space&&grounded)vel.y=3.6;vel.y-=9.8*dt;rig.position.addScaledVector(vel,dt);body();last.copy(headPos());
+  if(held){const p=headPos().addScaledVector(dir(),.6);p.y-=.15;resolve(p,held.r);held.obj.position.copy(p);if(held.obj.userData.grip)held.obj.position.sub(held.obj.userData.grip)}}
+ renderer.xr.addEventListener('sessionstart',()=>{if(held){release(held,V());held=null}place=true;vel.set(0,0,0);clinging=false;hist.length=0;hands.forEach(h=>h.fresh=true)});
  renderer.xr.addEventListener('sessionend',()=>{avatar.hide();rig.rotation.y=0;camera.position.set(0,HEAD,0);setHead(last);
   hands.forEach(h=>{if(h.item)release(h.item,V());h.item=h.anchor=null})});
  return {update:dt=>renderer.xr.isPresenting?vr(dt):pc(dt),head:headPos};
